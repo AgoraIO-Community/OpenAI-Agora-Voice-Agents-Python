@@ -21,8 +21,7 @@ Edit `server/src/agent.py`:
 
 - **Greeting and context:** set `AGENT_GREETING`, `AGENT_INSTRUCTIONS`, or `AGENT_PRIOR_MESSAGES` in `server/.env.local`.
 - **MLLM:** change `OpenAIGPTLive(...)` while preserving the standard client and MLLM-only shape.
-- **Agent parameters:** edit `AgoraAgent(parameters=...)` and `advanced_features` for server-side RTM data channel, error messages, metrics, and tool flags.
-- **Session:** edit `create_async_session(...)` parameters (`idle_timeout`, `expires_in`, `enable_string_uid`).
+- **Session:** edit `create_async_session(...)` parameters (`idle_timeout`, `max_duration`, `audio_scenario`).
 
 After editing, run `bun run verify:backend && bun run verify:web:api`.
 

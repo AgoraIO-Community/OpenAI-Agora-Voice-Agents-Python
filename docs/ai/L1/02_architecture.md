@@ -67,16 +67,16 @@ If `AGENT_BACKEND_URL` is unset/empty, **no rewrites register** — the client c
 `server/src/agent.py`:
 
 - `get_config` treats missing, zero, and negative UIDs as "generate a usable UID" before minting an RTC+RTM token.
-- `Agent.start(channel_name, rtc_uid, user_uid)` uses the standard `AsyncAgora`, adds `OpenAIGPTLive` with `.with_mllm()`, and creates an async session. The client detects the provider as preview and routes start accordingly.
-- `Agent.stop(agent_id)` removes the retained worker-local session and calls `session.stop()`; unknown IDs are idempotent success and do not trigger a standalone stop request.
+- `Agent.start(channel_name, rtc_uid, user_uid)` uses the v3 `AsyncAgora` (global host `https://agents.api.agora.io`), builds an agent with instructions, greeting and prior messages, adds `OpenAIGPTLive` with `.with_mllm()`, and starts an ephemeral v3 session. `start()` returns the session ID, returned as `agent_id`.
+- `Agent.stop(agent_id)` stops the retained worker-local session, or calls `client.stop_agent(agent_id)` when there is none; already-stopped sessions count as success. A failed stop is raised and the session is kept for a retry.
 
-## Preview Agent Defaults (server/src/agent.py)
+## Agent Defaults (server/src/agent.py)
 
 | Stage | Vendor | Config highlights |
 | ----- | ------ | ----------------- |
-| MLLM | `OpenAIGPTLive` | `vendor="openai_gpt_live"`, `/v1/live/sessions`, `greeting_message` |
+| MLLM | `OpenAIGPTLive` | `vendor="openai_gpt_live"`, `model="gpt-live-1"`, `voice="cedar"`, `/v1/live/sessions`, BYOK credential |
 
-Agent parameters: `data_channel="rtm"`, `enable_error_message=True`, `enable_metrics=True`. Advanced features: `{"enable_rtm": True, "enable_tools": False}`. Session options: `enable_string_uid=False`, `idle_timeout=30`, `expires_in=3600`.
+Session options: `idle_timeout=30`, `max_duration=3600`, `audio_scenario="chorus"`. There are no RTM, data-channel, metrics, or error-message switches: v3 rejects them. RTM is the only data channel and is always on; agent metrics and error events are not delivered. GPT Live owns turn detection.
 
 ## Why This Shape
 

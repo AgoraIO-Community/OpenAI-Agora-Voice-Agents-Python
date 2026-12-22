@@ -4,7 +4,7 @@ Use Agora's Python SDK to place an OpenAI GPT Live voice agent in an Agora chann
 
 | Item | Value |
 | --- | --- |
-| SDK | `agora-agents==2.8.1` |
+| SDK | `agora-agents==3.0.0b1` |
 | Provider | `openai_gpt_live` |
 | Model | `gpt-live-1` |
 | Voice | `cedar` |
@@ -58,37 +58,32 @@ The backend creates the MLLM and starts a session with the browser's channel and
 ```python
 import os
 
-from agora_agent import Area, AsyncAgora, OpenAIGPTLive
+from agora_agent import AsyncAgora
 from agora_agent.agentkit import Agent
+from agora_agent.agentkit.vendors import OpenAIGPTLive
 
 
 async def start_agent(channel: str, agent_uid: str, user_uid: str):
+    # Area is optional. The default host is https://agents.api.agora.io.
     client = AsyncAgora(
-        area=Area.US,
         app_id=os.environ["AGORA_APP_ID"],
         app_certificate=os.environ["AGORA_APP_CERTIFICATE"],
     )
 
+    # GPT Live owns turn detection, so the agent sets no turn_detection.
     agent = Agent(
         client=client,
-        advanced_features={"enable_rtm": True, "enable_tools": False},
-        parameters={
-            "audio_scenario": "chorus",
-            "data_channel": "rtm",
-            "enable_error_message": True,
-            "enable_metrics": True,
-        },
+        instructions="You are a concise and helpful voice assistant.",
+        greeting="Hello! How can I help?",
+        messages=[
+            {"role": "user", "content": "My name is Arlene."},
+            {"role": "assistant", "content": "Nice to meet you, Arlene."},
+        ],
     ).with_mllm(
         OpenAIGPTLive(
             api_key=os.environ["OPENAI_API_KEY"],
             model="gpt-live-1",
             voice="cedar",
-            prompt="You are a concise and helpful voice assistant.",
-            greeting="Hello! How can I help?",
-            messages=[
-                {"role": "user", "content": "My name is Arlene."},
-                {"role": "assistant", "content": "Nice to meet you, Arlene."},
-            ],
         )
     )
 
@@ -97,24 +92,26 @@ async def start_agent(channel: str, agent_uid: str, user_uid: str):
         agent_uid=agent_uid,
         remote_uids=[user_uid],
         idle_timeout=30,
-        expires_in=3600,
+        max_duration=3600,
+        audio_scenario="chorus",
     )
-    agent_id = await session.start()
-    return agent_id, session
+    session_id = await session.start()
+    return session_id, session
 ```
 
-The complete sample generates an RTC+RTM token before starting the agent. The browser and agent join the same channel with different UIDs, and `remote_uids` identifies the browser user whose audio the agent should process.
+The complete sample generates an RTC+RTM client token before starting the agent; the SDK mints the agent token itself. The browser and agent join the same channel with different UIDs, and `remote_uids` identifies the browser user whose audio the agent should process.
 
 ## Customize the conversation
 
 | Python option | Request field | Purpose |
 | --- | --- | --- |
-| `prompt` | `mllm.params.prompt` | Persistent system instructions |
-| `greeting` | `mllm.greeting_message` | Requested opening line |
-| `messages` | `mllm.messages` | Prior user and assistant turns |
-| `voice` | `mllm.params.voice` | Output voice |
+| `Agent(instructions=...)` | `agent.instructions` | Persistent system instructions |
+| `Agent(greeting=...)` | `agent.greeting.text` | Requested opening line |
+| `Agent(messages=...)` | `agent.messages` | Prior user and assistant turns |
+| `OpenAIGPTLive(voice=...)` | `agent.pipeline.mllm.params.voice` | Output voice |
+| `OpenAIGPTLive(api_key=...)` | `agent.pipeline.mllm.credential.fields.api_key` | BYOK OpenAI key |
 
-Use `prompt` for system behavior and `messages` to continue an earlier conversation. Keep credentials and conversation history on the server.
+Use instructions for system behavior and `messages` to continue an earlier conversation. Keep credentials and conversation history on the server.
 
 ## Stop the agent
 
