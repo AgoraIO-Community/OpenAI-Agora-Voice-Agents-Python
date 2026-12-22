@@ -14,7 +14,7 @@
 
 CORS middleware: `allow_origins=["*"]`, `allow_credentials=True`.
 
-`StartAgentRequest.parameters` is optional — the handler only reads `output_audio_codec` from it today.
+`StartAgentRequest` accepts only `channelName`, `rtcUid`, and `userUid`. The v2 `parameters.output_audio_codec` passthrough was removed: v3 has no equivalent.
 
 `get_config` treats missing, zero, and negative UIDs as "generate a random user UID" and returns the generated value. This keeps the single RTC+RTM token usable for RTM, where `0` is not a valid login subject.
 
@@ -51,7 +51,7 @@ CORS middleware: `allow_origins=["*"]`, `allow_credentials=True`.
   "msg": "success",
   "data": {
     "app_id": "string",
-    "token": "string",          // built by generate_convo_ai_token, token_expire=3600
+    "token": "string",          // built by generate_client_token (RTC + RTM only), token_expire=3600
     "uid": "string",            // serialized number
     "channel_name": "string",
     "agent_uid": "string"
@@ -66,24 +66,22 @@ The same token grants RTC and RTM privileges.
 `server/src/agent.py` does not POST a hand-written JSON payload to Agora — it uses the SDK builder chain:
 
 ```python
-agent = (
-    AgoraAgent(...)
-    .with_mllm(OpenAIGPTLive(
-        api_key=os.environ["OPENAI_API_KEY"],
-        greeting=self.greeting,
-    ))
-)
+agora_agent = AgoraAgent(
+    client=self.client,
+    instructions=self.instructions,
+    greeting=self.greeting,
+    messages=self.prior_messages,
+).with_mllm(OpenAIGPTLive(api_key=self.openai_api_key, model="gpt-live-1", voice="cedar"))
 
 session = agora_agent.create_async_session(
-    client=self.client,
     channel=channel_name,
     agent_uid=str(agent_uid),
     remote_uids=[str(user_uid)],
-    enable_string_uid=False,
     idle_timeout=30,
-    expires_in=3600,
+    max_duration=3600,
+    audio_scenario="chorus",
 )
-agent_id = await session.start()
+agent_id = await session.start()  # the v3 session ID
 ```
 
 ## RTM Event Shapes (Client-Side)
@@ -92,7 +90,7 @@ agent_id = await session.start()
 
 - `TRANSCRIPT_UPDATED` — `{ uid, text, status, timestamp }[]`
 - `AGENT_STATE_CHANGED` — `AgentState`
-- `AGENT_METRICS` — `{ type, name, value, timestamp }`
+- `AGENT_METRICS` — `{ type, name, value, timestamp }` (not delivered on v3 sessions)
 - `MESSAGE_ERROR` — `{ module, code, message, send_ts }`
 - `MESSAGE_SAL_STATUS` — `{ status, timestamp }`
 - `AGENT_ERROR` — SDK error info
@@ -119,4 +117,4 @@ agent_id = await session.start()
 
 The application sets `params.model: gpt-live-1`, `params.voice: cedar`, and `params.prompt` from `AGENT_INSTRUCTIONS`. Without an override, the prompt and greeting use the built-in Ada developer advocate persona. The SDK supplies `/v1/live/sessions` and omits `params.alpha_selector` unless explicitly configured. Browser API contracts are unchanged.
 
-`AGENT_PRIOR_MESSAGES` is parsed as a JSON array of user/assistant text turns and sent as `mllm.messages`. It is independent of `AGENT_INSTRUCTIONS`; invalid history prevents backend startup.
+`AGENT_PRIOR_MESSAGES` is parsed as a JSON array of user/assistant text turns and sent as `agent.messages`. It is independent of `AGENT_INSTRUCTIONS`; invalid history prevents backend startup.

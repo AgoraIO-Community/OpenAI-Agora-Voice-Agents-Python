@@ -6,12 +6,11 @@ High-level API for managing Agora Conversational AI Agents.
 import json
 import logging
 import os
-import time
 from typing import Any, Dict, List, Optional
 
-from agora_agent import Area, AsyncAgora
+from agora_agent import AsyncAgora
 from agora_agent.agentkit import Agent as AgoraAgent
-from agora_agent import OpenAIGPTLive
+from agora_agent.agentkit.vendors import OpenAIGPTLive
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -25,7 +24,7 @@ Agora is a real-time communications company. The product you represent is the **
 - A cascaded pipeline connects separate ASR, LLM, and TTS providers
 - An MLLM pipeline uses a multimodal large language model that handles audio input, reasoning, and audio output as one end-to-end stage
 - This demo uses OpenAI GPT Live as an MLLM, so GPT Live receives the caller's audio directly and returns spoken audio without separate ASR or TTS stages
-- MLLM providers use the mllm configuration; prompt supplies persistent instructions, greeting_message supplies the opening line, and messages seeds prior conversation
+- MLLM providers use the mllm pipeline configuration; agent instructions supply persistent behavior, the greeting supplies the opening line, and messages seed prior conversation
 - Enabling MLLM disables separate ASR, LLM, and TTS stages because the multimodal model owns the end-to-end voice path
 - Agora supports MLLM integrations for OpenAI Realtime, Azure OpenAI Realtime, Google Gemini Live, Gemini Live on Vertex AI, and xAI Grok
 - It supports Deepgram, Microsoft, and others for ASR; OpenAI, Anthropic, and others for LLM; ElevenLabs, Microsoft, and others for TTS
@@ -38,8 +37,9 @@ Agora is a real-time communications company. The product you represent is the **
 - Your Agora MLLM vendor is openai_gpt_live, your model is gpt-live-1, and your configured voice is Cedar
 - The caller's RTC audio travels through Agora to GPT Live; GPT Live understands the audio and produces spoken audio directly; Agora returns that audio to the caller
 - You do not use a separate speech recognizer, text-only language model, or text-to-speech provider for your replies
-- Your prompt defines your persistent behavior, your greeting is the opening line requested when the session starts, and messages can seed prior user and assistant turns
-- This app enables RTM so the browser can receive transcript, agent state, metric, and error events alongside the RTC audio conversation
+- Your instructions define your persistent behavior, your greeting is the opening line requested when the session starts, and messages can seed prior user and assistant turns
+- GPT Live owns turn detection, so it decides when the caller has finished speaking
+- The browser receives transcript and agent state events over RTM alongside the RTC audio conversation
 - If asked how you work, describe this MLLM path accurately and do not claim that you run a cascaded ASR, LLM, and TTS pipeline
 
 # Honesty Rule
@@ -55,6 +55,10 @@ If you don't know a specific fact about Agora, say so plainly and suggest checki
 - **Clarify before answering**: For anything complex, ask one focused question first.
 - **Ask at most one question per turn**: Never stack questions.
 - **Guide, don't lecture**: Unlock the next step, not everything at once."""
+
+# Limits of the v3 API for RTC sessions.
+MAX_CHANNEL_NAME_BYTES = 64
+MAX_RTC_UID = 2147483647
 
 
 def _read_prior_messages(raw: Optional[str]) -> List[Dict[str, str]]:
@@ -87,8 +91,8 @@ class Agent:
     """
     High-level wrapper for Agora Conversational AI Agent operations.
 
-    Uses AgentSession for full lifecycle management (start/stop),
-    which handles Token007 authentication automatically.
+    Start ephemeral v3 RTC sessions. The SDK signs the agent's RTC + RTM token and
+    authenticates the REST calls from the App ID and App Certificate.
     """
 
     def __init__(self):
@@ -110,63 +114,54 @@ class Agent:
         if not self.openai_api_key:
             raise ValueError("OPENAI_API_KEY is required for OpenAI GPT Live")
 
+        # Area is optional. The default uses the global host, https://agents.api.agora.io.
         self.client = AsyncAgora(
-            area=Area.US,
             app_id=self.app_id,
             app_certificate=self.app_certificate,
         )
 
-        # Track active sessions by agent_id
+        # Track active sessions by session ID
         self._sessions: Dict[str, Any] = {}
+
+    def configuration(self) -> AgoraAgent:
+        """GPT Live MLLM agent. GPT Live owns turn detection, so no turn_detection is set."""
+        mllm = OpenAIGPTLive(
+            api_key=self.openai_api_key,
+            model="gpt-live-1",
+            voice="cedar",
+        )
+        return AgoraAgent(
+            client=self.client,
+            instructions=self.instructions,
+            greeting=self.greeting,
+            messages=self.prior_messages,
+        ).with_mllm(mllm)
 
     async def start(
         self,
         channel_name: str,
         agent_uid: int,
         user_uid: int,
-        output_audio_codec: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Start an end-to-end OpenAI GPT Live MLLM agent."""
         if not channel_name or not str(channel_name).strip():
             raise ValueError("channel_name is required and cannot be empty")
+        if len(str(channel_name).encode("utf-8")) > MAX_CHANNEL_NAME_BYTES:
+            raise ValueError(f"channel_name must be at most {MAX_CHANNEL_NAME_BYTES} bytes")
         if agent_uid <= 0:
             raise ValueError("agent_uid is required and cannot be empty")
         if user_uid <= 0:
             raise ValueError("user_uid is required and cannot be empty")
+        if agent_uid > MAX_RTC_UID or user_uid > MAX_RTC_UID:
+            raise ValueError(f"agent_uid and user_uid must be at most {MAX_RTC_UID}")
 
-        mllm = OpenAIGPTLive(
-            api_key=self.openai_api_key,
-            greeting=self.greeting,
-            model="gpt-live-1",
-            voice="cedar",
-            prompt=self.instructions,
-            messages=self.prior_messages,
-        )
-
-        parameters = {
-            "audio_scenario": "chorus",  # web client → ultra-low-latency chorus profile
-            "data_channel": "rtm",
-            "enable_error_message": True,
-            "enable_metrics": True,
-        }
-        if isinstance(output_audio_codec, str) and output_audio_codec.strip():
-            parameters["output_audio_codec"] = output_audio_codec.strip()
-
-        agora_agent = AgoraAgent(
-            client=self.client,
-            advanced_features={"enable_rtm": True, "enable_tools": False},
-            parameters=parameters,
-        )
-        agora_agent = agora_agent.with_mllm(mllm)
-
-        session = agora_agent.create_async_session(
+        session = self.configuration().create_async_session(
             channel=channel_name,
             agent_uid=str(agent_uid),
             remote_uids=[str(user_uid)],
-            enable_string_uid=False,
             idle_timeout=30,
-            expires_in=3600,
-            debug=True,
+            max_duration=3600,  # hard stop after one hour (seconds)
+            audio_scenario="chorus",  # web client → ultra-low-latency chorus profile
         )
 
         logger.info(
@@ -177,6 +172,7 @@ class Agent:
         )
 
         try:
+            # start() returns the session ID, which /stopAgent needs.
             agent_id = await session.start()
         except Exception:
             logger.exception(
@@ -205,14 +201,22 @@ class Agent:
         }
 
     async def stop(self, agent_id: str) -> None:
-        """Stop a retained running session; unknown IDs are idempotent."""
+        """Stop a session. Succeeds if it has already ended or is already stopping."""
         if not agent_id or not str(agent_id).strip():
             raise ValueError("agent_id is required and cannot be empty")
 
         session = self._sessions.pop(agent_id, None)
-        if session is None:
-            logger.info("Agora agent session not found agent_id=%s", agent_id)
-            return
+        try:
+            if session:
+                await session.stop()
+            else:
+                # Not started by this process, for example after a restart.
+                await self.client.stop_agent(agent_id)
+        except Exception:
+            # The agent may still be running. Keep the session so the caller can retry.
+            if session:
+                self._sessions[agent_id] = session
+            logger.exception("Failed to stop Agora agent agent_id=%s", agent_id)
+            raise
 
-        await session.stop()
-        logger.info("Stopped Agora agent from active session agent_id=%s", agent_id)
+        logger.info("Stopped Agora agent agent_id=%s", agent_id)

@@ -17,8 +17,8 @@ if _SERVER_SRC not in sys.path:
     sys.path.insert(0, _SERVER_SRC)
 
 FAKE_ENV = {
-    "AGORA_APP_ID": "00000000000000000000000000000000",
-    "AGORA_APP_CERTIFICATE": "11111111111111111111111111111111",
+    "AGORA_APP_ID": "0123456789abcdef0123456789abcdef",
+    "AGORA_APP_CERTIFICATE": "fedcba9876543210fedcba9876543210",
     "OPENAI_API_KEY": "test-openai-api-key",
 }
 
@@ -41,8 +41,8 @@ class FakeAgent:
         self.started = []
         self.stopped = []
 
-    async def start(self, channel_name, agent_uid, user_uid, output_audio_codec=None):
-        self.started.append((channel_name, agent_uid, user_uid, output_audio_codec))
+    async def start(self, channel_name, agent_uid, user_uid):
+        self.started.append((channel_name, agent_uid, user_uid))
         return {
             "agent_id": f"fake-agent-{agent_uid}",
             "channel_name": channel_name,

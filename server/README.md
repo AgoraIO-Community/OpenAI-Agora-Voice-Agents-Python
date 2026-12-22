@@ -76,7 +76,7 @@ agora project use my-first-voice-agent
 agora project env write .env.local
 ```
 
-**Note**: The service uses Token007 authentication generated from `AGORA_APP_ID` and `AGORA_APP_CERTIFICATE`, plus `OPENAI_API_KEY` for GPT Live. It uses the standard `AsyncAgora` client, which automatically routes the preview `OpenAIGPTLive` MLLM configuration; there are no separate ASR, LLM, or TTS stages.
+**Note**: The service uses Token007 authentication generated from `AGORA_APP_ID` and `AGORA_APP_CERTIFICATE`, plus `OPENAI_API_KEY` for GPT Live. It uses the v3 `AsyncAgora` client (global host `https://agents.api.agora.io`) and starts an ephemeral session with the `OpenAIGPTLive` MLLM; there are no separate ASR, LLM, or TTS stages.
 
 ### 2. Install Dependencies
 
@@ -146,4 +146,4 @@ This project uses `agora-agents` (import `agora_agent`):
 - Agent builder: `agora_agent.agentkit.Agent` with `.with_mllm()`
 - Standard client and MLLM vendor: `AsyncAgora`, `OpenAIGPTLive`
 - Stop lifecycle: process-local retained sessions call `session.stop()`; unknown IDs are idempotent and never fall back to `client.stop_agent`
-- Token: `agora_agent.agentkit.token.generate_convo_ai_token`
+- Token: `agora_agent.generate_client_token` (RTC + RTM only)
